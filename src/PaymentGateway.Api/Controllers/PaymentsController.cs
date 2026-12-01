@@ -24,16 +24,18 @@ public class PaymentsController
     {
         [ErrorType.InvalidRequest] = StatusCodes.Status400BadRequest,
         [ErrorType.Unauthorized] = StatusCodes.Status401Unauthorized,
-        [ErrorType.InternalServerError] = StatusCodes.Status500InternalServerError
+        [ErrorType.InternalServerError] = StatusCodes.Status500InternalServerError,
+        [ErrorType.AcquirerUnavailable] = StatusCodes.Status503ServiceUnavailable,
+        [ErrorType.Conflict] = StatusCodes.Status409Conflict
     };
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType<GetPaymentResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-    public async Task<ActionResult<GetPaymentResponse>> GetPaymentAsync(Guid id)
+    public async Task<ActionResult<GetPaymentResponse>> GetPaymentAsync(Guid id, CancellationToken cancellationToken)
     {
-        GetPaymentResult? response = await sender.Send(new GetPaymentQuery(id));
+        GetPaymentResult? response = await sender.Send(new GetPaymentQuery(id), cancellationToken);
 
         if (response == null)
         {
@@ -51,13 +53,15 @@ public class PaymentsController
     [ProducesResponseType<PostPaymentResponse>(StatusCodes.Status202Accepted)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-    public async Task<ActionResult<PostPaymentResponse>> PostPaymentAsync(PostPaymentRequest request)
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PostPaymentResponse>> PostPaymentAsync(PostPaymentRequest request, CancellationToken cancellationToken)
     {
         ProcessPaymentCommand command = new
         (
             IdempotencyKey: request.IdempotencyKey,
-            CardNumber: request.CardNumberLastFour.ToString(),
+            CardNumber: request.CardNumber,
             ExpiryMonth: request.ExpiryMonth,
             ExpiryYear: request.ExpiryYear,
             Amount: request.Amount,
@@ -65,7 +69,7 @@ public class PaymentsController
             Cvv: request.Cvv
         );
 
-        Result<ProcessPaymentResult> response = await sender.Send(command, CancellationToken.None);
+        Result<ProcessPaymentResult> response = await sender.Send(command, cancellationToken);
 
         if (response.IsSuccess)
         {

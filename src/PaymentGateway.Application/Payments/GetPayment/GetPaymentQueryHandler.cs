@@ -23,12 +23,16 @@ public record GetPaymentResult
 public class GetPaymentQueryHandler
 (
     IPaymentRepository repository,
-    GetPaymentMapper getPaymentMapper
+    GetPaymentMapper getPaymentMapper,
+    ICurrentMerchant currentMerchant
 ) : IRequestHandler<GetPaymentQuery, GetPaymentResult?>
 {
     public async Task<GetPaymentResult?> Handle(GetPaymentQuery request, CancellationToken cancellationToken)
     {
-        PaymentDto? paymentDto = await repository.GetByPaymentReferenceAsync(request.PaymentReference, cancellationToken);
+        Guid merchantId = currentMerchant.GetMerchantId();
+
+        PaymentDto? paymentDto = await repository
+            .GetByPaymentReferenceAsync(request.PaymentReference, merchantId, cancellationToken);
 
         return paymentDto != null
             ? getPaymentMapper.ToResult(paymentDto)

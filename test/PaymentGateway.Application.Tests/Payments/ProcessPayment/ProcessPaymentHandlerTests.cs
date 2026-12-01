@@ -3,111 +3,175 @@ using PaymentGateway.Application.Payments.Abstractions.Acquiring;
 using PaymentGateway.Application.Payments.GetPayment;
 using PaymentGateway.Application.Payments.ProcessPayment;
 using PaymentGateway.Domain.Payments.Enums;
+using PaymentGateway.Infrastructure.Persistence.Idempotency;
+using PaymentGateway.Infrastructure.Persistence.Payments;
 
 namespace PaymentGateway.Application.Tests.Payments.ProcessPayment;
 
 public class ProcessPaymentHandlerTests
 {
-    private const string ValidCardNumber = "2222 4053 4324 8877";
-    private const string InvalidCardNumber = "4242 4242 4242 4242";
-    private const string AuthorizedPaymentReference = "0bb07405-6d44-4b50-a14f-7ae0beff13ad";
+    private const string ValidCardNumber = "2222405343248877";
+    private const string DeclinedCardNumber = "2222405343248878";
+    private static readonly Guid MerchantId = Guid.NewGuid();
 
-    private readonly Mock<IAcquirerClient> _mockAcquirerClient;
-    private readonly Mock<IPaymentRepository> _paymentRepository;
-    private readonly Mock<IIdempotencyRecordRepository> _idempotencyRecordRepository;
-    private readonly Mock<ProcessPaymentMapper> _processPaymentMapper;
-    private readonly Mock<ICurrentMerchant> _currentMerchant;
+    private readonly Mock<IAcquirerClient> _acquirerClient = new();
+    private readonly PaymentRepository _paymentRepository = new(new PaymentPersistenceMapper());
+    private readonly IdempotencyRecordRepository _idempotencyRecordRepository = new(new IdempotencyPersistenceMapper());
+    private readonly Mock<ICurrentMerchant> _currentMerchant = new();
     private readonly ProcessPaymentCommandHandler _sut;
 
     public ProcessPaymentHandlerTests()
     {
-        _mockAcquirerClient = new Mock<IAcquirerClient>();
+        _acquirerClient
+            .Setup(client => client.ProcessPayment(It.IsAny<ProcessPaymentRequestDto>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessPaymentRequestDto request, CancellationToken _) =>
+                Result<ProcessPaymentResponseDto>.Success(new ProcessPaymentResponseDto(request.CardNumber[^1] % 2 == 1, null)));
 
-        _mockAcquirerClient.Setup(client => client.ProcessPayment(It.Is<ProcessPaymentRequestDto>(request =>
-                request.CardNumber == ValidCardNumber), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<ProcessPaymentResponseDto>.Success(new ProcessPaymentResponseDto(true, AuthorizedPaymentReference)));
+        _currentMerchant.Setup(merchant => merchant.GetMerchantId()).Returns(MerchantId);
 
-        _mockAcquirerClient.Setup(client => client.ProcessPayment(It.Is<ProcessPaymentRequestDto>(request =>
-                request.CardNumber == InvalidCardNumber), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<ProcessPaymentResponseDto>.Success(new ProcessPaymentResponseDto(false, null)));
-
-        _paymentRepository = new Mock<IPaymentRepository>();
-        _idempotencyRecordRepository = new Mock<IIdempotencyRecordRepository>();
-        _processPaymentMapper = new Mock<ProcessPaymentMapper>();
-        _currentMerchant = new Mock<ICurrentMerchant>();
-
-        _sut = new ProcessPaymentCommandHandler(_mockAcquirerClient.Object, _paymentRepository.Object,
-            _idempotencyRecordRepository.Object, _processPaymentMapper.Object, _currentMerchant.Object);
+        _sut = new ProcessPaymentCommandHandler(_acquirerClient.Object, _paymentRepository, _idempotencyRecordRepository,
+            new ProcessPaymentMapper(), _currentMerchant.Object, new ProcessPaymentCommandValidator());
     }
 
     [Fact]
-    public async Task Handle_WhenValidNonDuplicatePayment_ReturnsAuthorized()
+    public async Task Handle_WhenValidNonDuplicatePayment_ReturnsAuthorizedAndForwardsFullCardData()
     {
         // Arrange
-        ProcessPaymentCommand command = CreateProcessPaymentCommand(Guid.NewGuid(), ValidCardNumber, 100);
+        ProcessPaymentCommand command = CreateCommand(Guid.NewGuid(), ValidCardNumber, 100);
 
         // Act
         Result<ProcessPaymentResult> result = await _sut.Handle(command, TestContext.Current.CancellationToken);
 
         // Assert
-        result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Status.ShouldBe(PaymentStatus.Authorized);
+        result.Value!.Status.ShouldBe(PaymentStatus.Authorized);
+        result.Value.CardNumberLastFour.ShouldBe("8877");
+
+        _acquirerClient.Verify(client => client.ProcessPayment(
+            It.Is<ProcessPaymentRequestDto>(request => request.CardNumber == ValidCardNumber && request.Cvv == "0123"),
+            It.IsAny<CancellationToken>()), Times.Once());
     }
 
     [Fact]
-    public async Task Handle_WhenAcquirerReturnsUnauthorized_ReturnsDeclined()
+    public async Task Handle_WhenAcquirerDeclines_ReturnsDeclined()
     {
         // Arrange
-        ProcessPaymentCommand command = CreateProcessPaymentCommand(Guid.NewGuid(), InvalidCardNumber, 100);
+        ProcessPaymentCommand command = CreateCommand(Guid.NewGuid(), DeclinedCardNumber, 100);
 
-        // Act - 2nd processing should fail
+        // Act
         Result<ProcessPaymentResult> result = await _sut.Handle(command, TestContext.Current.CancellationToken);
 
         // Assert
-        result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Status.ShouldBe(PaymentStatus.Declined);
+        result.Value!.Status.ShouldBe(PaymentStatus.Declined);
     }
 
     [Fact]
-    public async Task Handle_WhenPaymentIsDuplicate_ReturnsThePreviousResult()
+    public async Task Handle_WhenPaymentIsDuplicate_ReturnsPreviousResultWithoutCallingAcquirerAgain()
     {
         // Arrange
-        ProcessPaymentCommand command = CreateProcessPaymentCommand(Guid.NewGuid(), ValidCardNumber, 100);
+        ProcessPaymentCommand command = CreateCommand(Guid.NewGuid(), ValidCardNumber, 100);
 
-        // Process payment once
-        Result<ProcessPaymentResult> result = await _sut.Handle(command, TestContext.Current.CancellationToken);
-        result.ShouldNotBeNull();
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Status.ShouldBe(PaymentStatus.Authorized);
-
-        // Act - 2nd processing should fail
-        result = await _sut.Handle(command, TestContext.Current.CancellationToken);
+        // Act
+        Result<ProcessPaymentResult> firstResult = await _sut.Handle(command, TestContext.Current.CancellationToken);
+        Result<ProcessPaymentResult> duplicateResult = await _sut.Handle(command, TestContext.Current.CancellationToken);
 
         // Assert
-        result.ShouldNotBeNull();
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Status.ShouldBe(PaymentStatus.Authorized);
+        duplicateResult.IsSuccess.ShouldBeTrue();
+        duplicateResult.Value.ShouldBe(firstResult.Value);
+
+        _acquirerClient.Verify(client => client.ProcessPayment(It.IsAny<ProcessPaymentRequestDto>(), It.IsAny<CancellationToken>()), Times.Once());
     }
 
-    private static ProcessPaymentCommand CreateProcessPaymentCommand(Guid idempotencyKey, string cardNumber, int amount)
+    [Fact]
+    public async Task Handle_WhenExistingKeyHasNoCompletedPayment_ReturnsConflictWithoutCallingAcquirer()
     {
-        var expiryDate = DateTime.Now.AddYears(2);
+        // Arrange
+        Guid key = Guid.NewGuid();
+        Guid paymentReference = Guid.NewGuid();
 
+        await _idempotencyRecordRepository
+            .GetOrAddAsync(new IdempotencyRecordDto(key, MerchantId, paymentReference), TestContext.Current.CancellationToken);
+
+        // Act
+        Result<ProcessPaymentResult> result = await _sut
+            .Handle(CreateCommand(key, ValidCardNumber, 100), TestContext.Current.CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeFalse();
+        result.Error!.Type.ShouldBe(ErrorType.Conflict);
+
+        _acquirerClient.Verify(client => client.ProcessPayment(It.IsAny<ProcessPaymentRequestDto>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Theory]
+    [InlineData("123", "0123", 100, "GBP")]
+    [InlineData("2222405343248877x", "0123", 100, "GBP")]
+    [InlineData("2222 4053 4324 8877", "0123", 100, "GBP")]
+    [InlineData("2222405343248877", "12", 100, "GBP")]
+    [InlineData("2222405343248877", "0123", 0, "GBP")]
+    [InlineData("2222405343248877", "0123", 100, "XYZ")]
+    public async Task Handle_WhenRequestIsInvalid_RejectsBeforeCallingAcquirer(string cardNumber, string cvv, int amount, string currency)
+    {
+        // Arrange
+        ProcessPaymentCommand command = CreateCommand(Guid.NewGuid(), cardNumber, amount) with { Cvv = cvv, Currency = currency };
+
+        // Act
+        Result<ProcessPaymentResult> result = await _sut.Handle(command, TestContext.Current.CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeFalse();
+        result.Error!.Type.ShouldBe(ErrorType.InvalidRequest);
+
+        _acquirerClient.Verify(client => client.ProcessPayment(It.IsAny<ProcessPaymentRequestDto>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Theory]
+    [InlineData("12345678901231")]
+    [InlineData("1234567890123456789")]
+    public async Task Handle_WhenCardNumberIsAtSupportedLength_AcceptsPayment(string cardNumber)
+    {
+        // Arrange and Act
+        Result<ProcessPaymentResult> result = await _sut
+            .Handle(CreateCommand(Guid.NewGuid(), cardNumber, 100), TestContext.Current.CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Handle_WhenExpiryIsInvalid_RejectsBeforeCallingAcquirer()
+    {
+        // Arrange
+        DateTime pastDate = DateTime.UtcNow.AddYears(-2);
+
+        ProcessPaymentCommand command = CreateCommand(Guid.NewGuid(), ValidCardNumber, 100) with
+        {
+            ExpiryMonth = pastDate.Month,
+            ExpiryYear = pastDate.Year
+        };
+
+        // Act
+        Result<ProcessPaymentResult> result = await _sut.Handle(command, TestContext.Current.CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeFalse();
+        result.Error!.Type.ShouldBe(ErrorType.InvalidRequest);
+
+        _acquirerClient.Verify(client => client.ProcessPayment(It.IsAny<ProcessPaymentRequestDto>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    private static ProcessPaymentCommand CreateCommand(Guid idempotencyKey, string cardNumber, int amount)
+    {
         return new ProcessPaymentCommand
         (
             IdempotencyKey: idempotencyKey,
             CardNumber: cardNumber,
-            ExpiryMonth: expiryDate.Month,
-            ExpiryYear: expiryDate.Year,
+            ExpiryMonth: DateTime.UtcNow.Month,
+            ExpiryYear: DateTime.UtcNow.Year + 2,
             Currency: "GBP",
             Amount: amount,
-            Cvv: 999
+            Cvv: "0123"
         );
     }
 }

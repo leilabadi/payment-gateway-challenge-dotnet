@@ -9,13 +9,17 @@ public class GetPaymentQueryHandlerTests
 {
     private readonly Mock<IPaymentRepository> _paymentRepositoryMock;
     private readonly Mock<GetPaymentMapper> _getPaymentMapperMock;
+    private readonly Mock<ICurrentMerchant> _currentMerchantMock;
     private readonly GetPaymentQueryHandler _sut;
+    private readonly Guid _merchantId = Guid.NewGuid();
 
     public GetPaymentQueryHandlerTests()
     {
         _paymentRepositoryMock = new Mock<IPaymentRepository>();
         _getPaymentMapperMock = new Mock<GetPaymentMapper>();
-        _sut = new GetPaymentQueryHandler(_paymentRepositoryMock.Object, _getPaymentMapperMock.Object);
+        _currentMerchantMock = new Mock<ICurrentMerchant>();
+        _currentMerchantMock.Setup(merchant => merchant.GetMerchantId()).Returns(_merchantId);
+        _sut = new GetPaymentQueryHandler(_paymentRepositoryMock.Object, _getPaymentMapperMock.Object, _currentMerchantMock.Object);
     }
 
     [Fact]
@@ -26,7 +30,7 @@ public class GetPaymentQueryHandlerTests
 
         // Returning a matching payment
         _paymentRepositoryMock
-            .Setup(x => x.GetByPaymentReferenceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetByPaymentReferenceAsync(It.IsAny<Guid>(), _merchantId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreatePayment(query.PaymentReference));
 
         // Act
@@ -36,8 +40,8 @@ public class GetPaymentQueryHandlerTests
         result.ShouldNotBeNull();
         result.PaymentReference.ShouldBe(query.PaymentReference);
 
-        _paymentRepositoryMock.Verify(x => x.GetByPaymentReferenceAsync(It.Is<Guid>(x => x == query.PaymentReference), TestContext.Current.CancellationToken),
-            Times.Once());
+        _paymentRepositoryMock.Verify(x => x.GetByPaymentReferenceAsync(
+            It.Is<Guid>(x => x == query.PaymentReference), _merchantId, TestContext.Current.CancellationToken), Times.Once());
     }
 
     [Fact]
@@ -48,7 +52,7 @@ public class GetPaymentQueryHandlerTests
 
         // Returning null to simulate non-existing payment
         _paymentRepositoryMock
-            .Setup(x => x.GetByPaymentReferenceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetByPaymentReferenceAsync(It.IsAny<Guid>(), _merchantId, It.IsAny<CancellationToken>()))
             .ReturnsAsync((PaymentDto?)null);
 
         // Act
@@ -56,13 +60,12 @@ public class GetPaymentQueryHandlerTests
 
         // Assert
         result.ShouldBeNull();
-        _paymentRepositoryMock.Verify(x => x.GetByPaymentReferenceAsync(It.Is<Guid>(x => x == query.PaymentReference), TestContext.Current.CancellationToken), Times.Once());
+        _paymentRepositoryMock.Verify(x => x.GetByPaymentReferenceAsync(
+            It.Is<Guid>(x => x == query.PaymentReference), _merchantId, TestContext.Current.CancellationToken), Times.Once());
     }
 
     private static PaymentDto CreatePayment(Guid paymentReference)
     {
-        DateTime expiryDate = DateTime.Now.AddYears(2);
-
         return new PaymentDto
         (
             PaymentReference: paymentReference,
@@ -70,8 +73,8 @@ public class GetPaymentQueryHandlerTests
             MerchantReference: "some-reference",
             Status: PaymentStatus.Authorized,
             CardNumberLastFour: "1234",
-            ExpiryMonth: expiryDate.Month,
-            ExpiryYear: expiryDate.Year,
+            ExpiryMonth: DateTime.UtcNow.Month,
+            ExpiryYear: DateTime.UtcNow.Year + 2,
             Currency: "GBP",
             Amount: 100
         );

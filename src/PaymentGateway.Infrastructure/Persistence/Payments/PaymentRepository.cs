@@ -4,37 +4,39 @@ namespace PaymentGateway.Infrastructure.Persistence.Payments;
 
 public class PaymentRepository(PaymentPersistenceMapper mapper) : IPaymentRepository
 {
+    private readonly object _lockObject = new();
     private readonly List<Payment> _payments = [];
 
     public Task<PaymentDto> AddAsync(PaymentDto paymentDto, CancellationToken cancellationToken)
     {
-        Payment payment = mapper.ToEntity(paymentDto);
+        lock (_lockObject)
+        {
+            Payment payment = mapper.ToEntity(paymentDto);
 
-        payment.Id = _payments.Count + 1; // Simulate auto-incrementing ID
-        _payments.Add(payment);
+            payment.Id = _payments.Count + 1; // Simulate auto-incrementing ID
+            _payments.Add(payment);
 
-        return Task.FromResult(mapper.ToDto(payment));
+            return Task.FromResult(mapper.ToDto(payment));
+        }
     }
 
     public Task<PaymentDto?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
-        Payment? payment = _payments.FirstOrDefault(p => p.Id == id);
-
-        PaymentDto? dto = payment is not null
-            ? mapper.ToDto(payment)
-            : null;
-
-        return Task.FromResult(dto);
+        lock (_lockObject)
+        {
+            Payment? payment = _payments.FirstOrDefault(p => p.Id == id);
+            return Task.FromResult(payment is not null ? mapper.ToDto(payment) : null);
+        }
     }
 
-    public Task<PaymentDto?> GetByPaymentReferenceAsync(Guid paymentReference, CancellationToken cancellationToken)
+    public Task<PaymentDto?> GetByPaymentReferenceAsync(Guid paymentReference, Guid merchantId, CancellationToken cancellationToken)
     {
-        Payment? payment = _payments.FirstOrDefault(p => p.PaymentReference == paymentReference);
+        lock (_lockObject)
+        {
+            Payment? payment = _payments
+                .FirstOrDefault(p => p.PaymentReference == paymentReference && p.MerchantId == merchantId);
 
-        PaymentDto? dto = payment is not null
-            ? mapper.ToDto(payment)
-            : null;
-
-        return Task.FromResult(dto);
+            return Task.FromResult(payment is not null ? mapper.ToDto(payment) : null);
+        }
     }
 }

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using PaymentGateway.Api.Controllers;
 using PaymentGateway.Api.Features.Payments.GetPayment;
+using PaymentGateway.Api.Features.Payments.ProcessPayment;
 using PaymentGateway.Application;
 using PaymentGateway.Application.Payments.Abstractions;
 using PaymentGateway.Domain.Payments.Enums;
@@ -43,7 +44,7 @@ public class PaymentsControllerTests
 
         await paymentRepository.AddAsync(payment, TestContext.Current.CancellationToken);
 
-        HttpClient client = webApplicationFactory.CreateClient();
+        var client = webApplicationFactory.CreateClient();
 
         // Act
         var response = await client.GetAsync($"/api/Payments/{payment.PaymentReference}", TestContext.Current.CancellationToken);
@@ -52,6 +53,20 @@ public class PaymentsControllerTests
         // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(paymentResponse);
+    }
+
+    [Fact]
+    public async Task Returns400ForInvalidPaymentRequest()
+    {
+        var webApplicationFactory = new WebApplicationFactory<PaymentsController>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(s => ((ServiceCollection)s).AddApplication().AddInfrastructure()));
+
+        var client = webApplicationFactory.CreateClient();
+        var request = CreatInvalidRequest();
+
+        var response = await client.PostAsJsonAsync("/api/Payments", request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -66,5 +81,19 @@ public class PaymentsControllerTests
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    private static PostPaymentRequest CreatInvalidRequest()
+    {
+        return new PostPaymentRequest
+        (
+            IdempotencyKey: Guid.NewGuid(),
+            CardNumber: "123", // Invalid card number
+            ExpiryMonth: DateTime.UtcNow.Month,
+            ExpiryYear: DateTime.UtcNow.Year + 2,
+            Currency: "GBP",
+            Amount: 100,
+            Cvv: "123"
+        );
     }
 }

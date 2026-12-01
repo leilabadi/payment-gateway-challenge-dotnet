@@ -53,7 +53,7 @@ public class PaymentRepositoryTests
         var addedPayment = await _sut.AddAsync(dto, TestContext.Current.CancellationToken);
 
         // Act
-        PaymentDto? result = await _sut.GetByPaymentReferenceAsync(reference, TestContext.Current.CancellationToken);
+        PaymentDto? result = await _sut.GetByPaymentReferenceAsync(reference, dto.MerchantId, TestContext.Current.CancellationToken);
 
         // Assert
         result.ShouldNotBeNull();
@@ -65,9 +65,26 @@ public class PaymentRepositoryTests
     {
         // Arrange
         Guid unknownReference = Guid.NewGuid();
+        Guid merchantId = Guid.NewGuid();
 
         // Act
-        PaymentDto? result = await _sut.GetByPaymentReferenceAsync(unknownReference, TestContext.Current.CancellationToken);
+        PaymentDto? result = await _sut.GetByPaymentReferenceAsync(unknownReference, merchantId, TestContext.Current.CancellationToken);
+
+        // Assert
+        result.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetByPaymentReferenceAsync_WhenMerchantDoesNotOwnPayment_ReturnsNull()
+    {
+        // Arrange
+        PaymentDto payment = CreatePayment(Guid.NewGuid());
+
+        await _sut.AddAsync(payment, TestContext.Current.CancellationToken);
+
+        // Act
+        PaymentDto? result = await _sut
+            .GetByPaymentReferenceAsync(payment.PaymentReference, Guid.NewGuid(), TestContext.Current.CancellationToken);
 
         // Assert
         result.ShouldBeNull();
@@ -75,8 +92,6 @@ public class PaymentRepositoryTests
 
     private static PaymentDto CreatePayment(Guid reference)
     {
-        DateTime expiryDate = DateTime.Now.AddYears(2);
-
         return new PaymentDto
         (
             PaymentReference: reference,
@@ -84,8 +99,8 @@ public class PaymentRepositoryTests
             MerchantReference: "merchant-reference",
             Status: PaymentStatus.Authorized,
             CardNumberLastFour: "8877",
-            ExpiryMonth: expiryDate.Month,
-            ExpiryYear: expiryDate.Year,
+            ExpiryMonth: DateTime.UtcNow.Month,
+            ExpiryYear: DateTime.UtcNow.Year + 2,
             Currency: "GBP",
             Amount: 100
         );

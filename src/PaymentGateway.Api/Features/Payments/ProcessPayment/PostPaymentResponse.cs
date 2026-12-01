@@ -8,7 +8,7 @@ public record PostPaymentResponse
    Guid IdempotencyKey,
    string MerchantReference,
    PaymentStatus Status,
-   int CardNumberLastFour,
+   string CardNumberLastFour,
    int ExpiryMonth,
    int ExpiryYear,
    string Currency,

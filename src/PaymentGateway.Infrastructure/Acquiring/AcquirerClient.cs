@@ -24,20 +24,16 @@ public class AcquirerClient(HttpClient httpClient)
                 AcquirerProcessPaymentResponse? acquirerResponse = await response.Content
                     .ReadFromJsonAsync<AcquirerProcessPaymentResponse>(JsonOptions, cancellationToken);
 
-                if (acquirerResponse is null)
-                {
-                    return Result<ProcessPaymentResponseDto>.Failure("Invalid response from acquirer.", ErrorType.Unknown);
-                }
-
-                return Result<ProcessPaymentResponseDto>
-                    .Success(new ProcessPaymentResponseDto(acquirerResponse.Authorized, acquirerResponse.AuthorizationCode));
-
+                return acquirerResponse is null
+                    ? Result<ProcessPaymentResponseDto>.Failure("Invalid response from acquirer.", ErrorType.Unknown)
+                    : Result<ProcessPaymentResponseDto>.Success(new ProcessPaymentResponseDto(acquirerResponse.Authorized, acquirerResponse.AuthorizationCode));
             }
 
             return response.StatusCode switch
             {
                 HttpStatusCode.BadRequest => Result<ProcessPaymentResponseDto>.Failure("Invalid payment request.", ErrorType.InvalidRequest),
                 HttpStatusCode.Unauthorized => Result<ProcessPaymentResponseDto>.Failure("Authentication failed.", ErrorType.Unauthorized),
+                HttpStatusCode.ServiceUnavailable => Result<ProcessPaymentResponseDto>.Failure("Acquirer service unavailable.", ErrorType.AcquirerUnavailable),
                 HttpStatusCode.InternalServerError => Result<ProcessPaymentResponseDto>.Failure("Internal server error.", ErrorType.InternalServerError),
                 _ => Result<ProcessPaymentResponseDto>.Failure($"Unexpected error: {response.StatusCode}", ErrorType.Unknown)
             };
@@ -64,7 +60,7 @@ public class AcquirerClient(HttpClient httpClient)
             ExpiryDate: $"{request.ExpiryMonth:D2}/{request.ExpiryYear}",
             Currency: request.Currency,
             Amount: request.Amount,
-            Cvv: request.Cvv.ToString("D3")
+            Cvv: request.Cvv
         );
     }
 

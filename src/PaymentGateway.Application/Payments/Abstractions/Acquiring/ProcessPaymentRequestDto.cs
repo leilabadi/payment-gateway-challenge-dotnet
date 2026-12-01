@@ -7,5 +7,5 @@ public record ProcessPaymentRequestDto
     int ExpiryYear,
     string Currency,
     int Amount,
-    int Cvv
+    string Cvv
 );

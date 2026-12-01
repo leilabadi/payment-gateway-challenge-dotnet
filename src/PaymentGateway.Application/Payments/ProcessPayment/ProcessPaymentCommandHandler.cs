@@ -1,4 +1,6 @@
-﻿using MediatR;
+﻿using FluentValidation;
+
+using MediatR;
 
 using PaymentGateway.Application.Payments.Abstractions;
 using PaymentGateway.Application.Payments.Abstractions.Acquiring;
@@ -16,7 +18,7 @@ public record ProcessPaymentCommand
     int ExpiryYear,
     string Currency,
     int Amount,
-    int Cvv
+    string Cvv
 ) : IRequest<Result<ProcessPaymentResult>>;
 
 public record ProcessPaymentResult
@@ -38,45 +40,43 @@ public class ProcessPaymentCommandHandler
     IPaymentRepository paymentRepository,
     IIdempotencyRecordRepository idempotencyRecordRepository,
     ProcessPaymentMapper processPaymentMapper,
-    ICurrentMerchant currentMerchant
+    ICurrentMerchant currentMerchant,
+    IValidator<ProcessPaymentCommand> validator
 )
     : IRequestHandler<ProcessPaymentCommand, Result<ProcessPaymentResult>>
 {
     public async Task<Result<ProcessPaymentResult>> Handle(ProcessPaymentCommand request, CancellationToken cancellationToken)
     {
-        Guid merchantId = currentMerchant.GetMerchantId();
-
-        IdempotencyRecordDto? idempotencyRecord = await idempotencyRecordRepository
-            .GetByKeyAsync(request.IdempotencyKey, merchantId, cancellationToken);
-
-        // Idempotency check - without using the Outbox pattern for API calls, this is not guaranteed to be idempotent
-        if (idempotencyRecord != null)
+        FluentValidation.Results.ValidationResult validationResult = await validator.ValidateAsync(request, cancellationToken);
+        if (!validationResult.IsValid)
         {
-            PaymentDto? existingPaymentDto = await paymentRepository
-                .GetByPaymentReferenceAsync(idempotencyRecord.PaymentReference, cancellationToken);
-
-            if (existingPaymentDto != null)
-            {
-                // We have already processed this payment, return the existing payment details
-                return Result<ProcessPaymentResult>.Success(CreateResult(request.IdempotencyKey, existingPaymentDto));
-            }
+            string errorMessage = string.Join(" ", validationResult.Errors.Select(e => e.ErrorMessage).Distinct());
+            return Result<ProcessPaymentResult>.Failure(errorMessage, ErrorType.InvalidRequest);
         }
 
+        Guid merchantId = currentMerchant.GetMerchantId();
         Guid paymentReference = Guid.NewGuid();
 
-        IdempotencyRecordDto idempotencyRecordDto = new
-        (
-            Key: request.IdempotencyKey,
-            MerchantId: merchantId,
-            PaymentReference: paymentReference
-        );
+        IdempotencyRecordDto idempotencyRecordDto = new(request.IdempotencyKey, merchantId, paymentReference);
 
-        // Create a new idempotency record
-        await idempotencyRecordRepository.AddAsync(idempotencyRecordDto, cancellationToken);
+        (IdempotencyRecordDto record, bool isCreated) = await idempotencyRecordRepository
+            .GetOrAddAsync(idempotencyRecordDto, cancellationToken);
+
+        // Idempotency check - If the record is not created, it means a payment with the same idempotency key is already being processed or has been processed
+        if (!isCreated)
+        {
+            PaymentDto? existingPaymentDto = await paymentRepository
+                .GetByPaymentReferenceAsync(record.PaymentReference, merchantId, cancellationToken);
+
+            return existingPaymentDto is null
+                ? Result<ProcessPaymentResult>.Failure("A payment using this idempotency key is still being processed or has an unknown outcome.", ErrorType.Conflict)
+                : Result<ProcessPaymentResult>.Success(CreateResult(request.IdempotencyKey, existingPaymentDto));
+        }
+
         ProcessPaymentRequestDto acquirerRequest = CreateRequest(request);
 
-        // Call the acquirer to process the payment
-        // This should be implemented using the Outbox pattern to ensure reliability and consistency
+        // Call the acquirer to process the payment. This should be implemented
+        // using the Outbox pattern to ensure reliability and consistency
         Result<ProcessPaymentResponseDto> acquirerResult = await acquirerClient
             .ProcessPayment(acquirerRequest, cancellationToken);
 
@@ -97,7 +97,7 @@ public class ProcessPaymentCommandHandler
 
     private static ProcessPaymentRequestDto CreateRequest(ProcessPaymentCommand request)
     {
-        return new
+        return new ProcessPaymentRequestDto
         (
             CardNumber: request.CardNumber,
             ExpiryMonth: request.ExpiryMonth,
@@ -114,17 +114,16 @@ public class ProcessPaymentCommandHandler
             ? PaymentStatus.Authorized
             : PaymentStatus.Declined;
 
-        return new()
-        {
-            PaymentReference = paymentReference,
-            MerchantId = merchantId,
-            Status = paymentStatus,
-            CardNumberLastFour = request.CardNumber[^4..],
-            ExpiryMonth = request.ExpiryMonth,
-            ExpiryYear = request.ExpiryYear,
-            Currency = request.Currency,
-            Amount = request.Amount
-        };
+        return new Payment(
+            paymentReference: paymentReference,
+            merchantId: merchantId,
+            merchantReference: merchantId.ToString(),
+            status: paymentStatus,
+            cardNumberLastFour: request.CardNumber[^4..],
+            expiryMonth: request.ExpiryMonth,
+            expiryYear: request.ExpiryYear,
+            currency: request.Currency,
+            amount: request.Amount);
     }
 
     // Manually mapping the payment to prevent accidental exposure of sensitive information

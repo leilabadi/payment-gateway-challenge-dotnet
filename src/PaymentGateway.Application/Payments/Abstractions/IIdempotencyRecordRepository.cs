@@ -2,7 +2,5 @@
 
 public interface IIdempotencyRecordRepository
 {
-    Task<IdempotencyRecordDto> AddAsync(IdempotencyRecordDto idempotencyRecordDto, CancellationToken cancellationToken);
-
-    Task<IdempotencyRecordDto?> GetByKeyAsync(Guid key, Guid merchantId, CancellationToken cancellationToken);
+    Task<(IdempotencyRecordDto Record, bool IsCreated)> GetOrAddAsync(IdempotencyRecordDto idempotencyRecordDto, CancellationToken cancellationToken);
 }

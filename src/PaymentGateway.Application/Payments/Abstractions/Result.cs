@@ -30,5 +30,7 @@ public enum ErrorType
     Unknown,
     InvalidRequest,
     Unauthorized,
-    InternalServerError
+    InternalServerError,
+    AcquirerUnavailable,
+    Conflict
 }

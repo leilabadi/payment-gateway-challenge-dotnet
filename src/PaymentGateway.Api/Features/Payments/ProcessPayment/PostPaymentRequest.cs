@@ -3,10 +3,10 @@
 public record PostPaymentRequest
 (
    Guid IdempotencyKey,
-   int CardNumberLastFour,
+   string CardNumber,
    int ExpiryMonth,
    int ExpiryYear,
    string Currency,
    int Amount,
-   int Cvv
+   string Cvv
 );

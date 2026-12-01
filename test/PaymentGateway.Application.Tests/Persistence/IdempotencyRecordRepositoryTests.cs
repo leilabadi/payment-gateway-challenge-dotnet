@@ -6,69 +6,86 @@ namespace PaymentGateway.Application.Tests.Persistence;
 
 public class IdempotencyRecordRepositoryTests
 {
-    private readonly IdempotencyRecordRepository _sut;
+    private readonly IdempotencyRecordRepository _sut = new(new IdempotencyPersistenceMapper());
 
-    public IdempotencyRecordRepositoryTests()
+    [Fact]
+    public async Task GetOrAddAsync_WhenKeyIsNew_CreatesRecord()
     {
-        _sut = new IdempotencyRecordRepository(new IdempotencyPersistenceMapper());
+        // Arrange
+        Guid idempotencyKey = Guid.NewGuid();
+        Guid merchantId = Guid.NewGuid();
+        IdempotencyRecordDto idempotencyRecord = CreateRecord(idempotencyKey, merchantId);
+
+        // Act
+        (IdempotencyRecordDto result, bool isCreated) = await _sut
+            .GetOrAddAsync(idempotencyRecord, TestContext.Current.CancellationToken);
+
+        // Assert
+        isCreated.ShouldBeTrue();
+        result.Key.ShouldBe(idempotencyRecord.Key);
+        result.MerchantId.ShouldBe(idempotencyRecord.MerchantId);
+        result.PaymentReference.ShouldBe(idempotencyRecord.PaymentReference);
     }
 
     [Fact]
-    public async Task GetByKeyAsync_WhenMerchantMatches_ReturnsRecord()
+    public async Task GetOrAddAsync_WhenKeyAndMerchantAlreadyExist_ReturnsExistingRecord()
     {
         // Arrange
-        Guid key = Guid.NewGuid();
+        Guid idempotencyKey = Guid.NewGuid();
         Guid merchantId = Guid.NewGuid();
+        IdempotencyRecordDto idempotencyRecord = CreateRecord(idempotencyKey, merchantId);
 
-        IdempotencyRecordDto dto = CreateIdempotencyRecord(key, merchantId);
-
-        var addedRecord = await _sut.AddAsync(dto, TestContext.Current.CancellationToken);
+        // Create the record first
+        await _sut.GetOrAddAsync(idempotencyRecord, TestContext.Current.CancellationToken);
 
         // Act
-        IdempotencyRecordDto? result = await _sut.GetByKeyAsync(key, merchantId, TestContext.Current.CancellationToken);
+        (IdempotencyRecordDto result, bool isCreated) = await _sut
+            .GetOrAddAsync(idempotencyRecord, TestContext.Current.CancellationToken);
 
         // Assert
-        result.ShouldNotBeNull();
-        result.ShouldBe(dto with { Id = addedRecord.Id });
+        isCreated.ShouldBeFalse();
+        result.PaymentReference.ShouldBe(idempotencyRecord.PaymentReference);
     }
 
     [Fact]
-    public async Task GetByKeyAsync_WhenMerchantDoesNotMatch_ReturnsNull()
+    public async Task GetOrAddAsync_WhenKeyBelongsToAnotherMerchant_CreatesSeparateRecord()
     {
         // Arrange
-        Guid key = Guid.NewGuid();
+        Guid idempotencyKey = Guid.NewGuid();
         Guid merchantId = Guid.NewGuid();
-        Guid unknownMerchantId = Guid.NewGuid();
+        IdempotencyRecordDto idempotencyRecord = CreateRecord(idempotencyKey, merchantId);
 
-        IdempotencyRecordDto dto = CreateIdempotencyRecord(key, merchantId);
+        await _sut.GetOrAddAsync(idempotencyRecord, TestContext.Current.CancellationToken);
 
-        await _sut.AddAsync(dto, TestContext.Current.CancellationToken);
-
-        // Act
-        IdempotencyRecordDto? result = await _sut.GetByKeyAsync(key, unknownMerchantId, TestContext.Current.CancellationToken);
+        // Act - Create a new record with the same idempotency key but a different merchantId
+        (_, bool isCreated) = await _sut
+            .GetOrAddAsync(CreateRecord(idempotencyKey, Guid.NewGuid()), TestContext.Current.CancellationToken);
 
         // Assert
-        result.ShouldBeNull();
+        isCreated.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task GetByKeyAsync_WhenIdempotencyRecordDoesNotExist_ReturnsNull()
+    public async Task GetOrAddAsync_WhenCalledConcurrently_CreatesOnlyOneRecord()
     {
         // Arrange
-        Guid key = Guid.NewGuid();
-        Guid merchantId = Guid.NewGuid();
-        Guid unknownKey = Guid.NewGuid();
+        IdempotencyRecordDto firstRequest = CreateRecord(Guid.NewGuid(), Guid.NewGuid());
+        IdempotencyRecordDto duplicateRequest = firstRequest with { PaymentReference = Guid.NewGuid() };
 
         // Act
-        IdempotencyRecordDto? result = await _sut.GetByKeyAsync(unknownKey, merchantId, TestContext.Current.CancellationToken);
+        var results = await Task.WhenAll(
+            _sut.GetOrAddAsync(firstRequest, TestContext.Current.CancellationToken),
+            _sut.GetOrAddAsync(duplicateRequest, TestContext.Current.CancellationToken));
 
         // Assert
-        result.ShouldBeNull();
+        results.Count(result => result.IsCreated).ShouldBe(1);
+        // Both requests should return the same record
+        results[0].Record.PaymentReference.ShouldBe(results[1].Record.PaymentReference);
     }
 
-    private static IdempotencyRecordDto CreateIdempotencyRecord(Guid key, Guid merchantId)
+    private static IdempotencyRecordDto CreateRecord(Guid key, Guid merchantId)
     {
-        return new
+        return new IdempotencyRecordDto
         (
             Key: key,
             MerchantId: merchantId,

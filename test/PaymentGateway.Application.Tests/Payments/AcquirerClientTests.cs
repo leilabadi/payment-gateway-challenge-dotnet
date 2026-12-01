@@ -11,7 +11,7 @@ namespace PaymentGateway.Application.Tests.Payments;
 
 public class AcquirerClientTests : IAsyncLifetime
 {
-    private const string ValidCardNumber = "2222 4053 4324 8877";
+    private const string ValidCardNumber = "2222405343248877";
     private const string AuthorizedPaymentReference = "0bb07405-6d44-4b50-a14f-7ae0beff13ad";
 
     private StubHttpMessageHandler _httpMessageHandler = null!;
@@ -59,6 +59,7 @@ public class AcquirerClientTests : IAsyncLifetime
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, "Invalid payment request.", ErrorType.InvalidRequest)]
     [InlineData(HttpStatusCode.Unauthorized, "Authentication failed.", ErrorType.Unauthorized)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "Acquirer service unavailable.", ErrorType.AcquirerUnavailable)]
     [InlineData(HttpStatusCode.InternalServerError, "Internal server error.", ErrorType.InternalServerError)]
     [InlineData(HttpStatusCode.Forbidden, "Unexpected error: Forbidden", ErrorType.Unknown)]
     public async Task ProcessPayment_WhenAcquirerReturnsError_ReturnsFailure(HttpStatusCode statusCode, string expectedError, ErrorType errorType)
@@ -135,16 +136,14 @@ public class AcquirerClientTests : IAsyncLifetime
 
     private static ProcessPaymentRequestDto CreateRequest()
     {
-        var expiryDate = DateTime.Now.AddYears(2);
-
         return new
         (
             CardNumber: ValidCardNumber,
-            ExpiryMonth: expiryDate.Month,
-            ExpiryYear: expiryDate.Year,
+            ExpiryMonth: DateTime.UtcNow.Month,
+            ExpiryYear: DateTime.UtcNow.Year + 2,
             Currency: "GBP",
             Amount: 100,
-            Cvv: 123
+            Cvv: "123"
         );
     }
 

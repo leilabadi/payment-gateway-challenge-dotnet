@@ -5,27 +5,26 @@ namespace PaymentGateway.Infrastructure.Persistence.Idempotency;
 
 public class IdempotencyRecordRepository(IdempotencyPersistenceMapper mapper) : IIdempotencyRecordRepository
 {
+    private readonly object _lockObject = new();
     private readonly List<IdempotencyRecord> _records = [];
 
-    public Task<IdempotencyRecordDto> AddAsync(IdempotencyRecordDto idempotencyRecordDto, CancellationToken cancellationToken)
+    public Task<(IdempotencyRecordDto Record, bool IsCreated)> GetOrAddAsync(IdempotencyRecordDto idempotencyRecordDto, CancellationToken cancellationToken)
     {
-        IdempotencyRecord idempotencyRecord = mapper.ToEntity(idempotencyRecordDto);
+        lock (_lockObject)
+        {
+            IdempotencyRecord? existing = _records
+                .FirstOrDefault(record => record.Key == idempotencyRecordDto.Key && record.MerchantId == idempotencyRecordDto.MerchantId);
 
-        idempotencyRecord.Id = _records.Count + 1; // Simulate auto-incrementing ID
-        _records.Add(idempotencyRecord);
+            if (existing is not null)
+            {
+                return Task.FromResult((mapper.ToDto(existing), false));
+            }
 
-        return Task.FromResult(mapper.ToDto(idempotencyRecord));
-    }
+            IdempotencyRecord record = mapper.ToEntity(idempotencyRecordDto);
+            record.Id = _records.Count + 1;
+            _records.Add(record);
 
-    public Task<IdempotencyRecordDto?> GetByKeyAsync(Guid key, Guid merchantId, CancellationToken cancellationToken)
-    {
-        IdempotencyRecord? payment = _records
-            .FirstOrDefault(p => p.Key == key && p.MerchantId == merchantId);
-
-        IdempotencyRecordDto? idempotencyRecordDto = payment is not null
-            ? mapper.ToDto(payment)
-            : null;
-
-        return Task.FromResult(idempotencyRecordDto);
+            return Task.FromResult((mapper.ToDto(record), true));
+        }
     }
 }
