@@ -5,6 +5,7 @@ namespace PaymentGateway.Api.Features.Payments.GetPayment;
 public class GetPaymentResponse
 {
     public Guid Id { get; set; }
+    public string MerchantReference { get; set; }
     public PaymentStatus Status { get; set; }
     public int CardNumberLastFour { get; set; }
     public int ExpiryMonth { get; set; }

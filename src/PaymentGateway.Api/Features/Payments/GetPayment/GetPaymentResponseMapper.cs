@@ -8,5 +8,7 @@ namespace PaymentGateway.Api.Mapings;
 [Mapper]
 public partial class GetPaymentResponseMapper
 {
+    [MapProperty(nameof(GetPaymentResult.PaymentReference), nameof(GetPaymentResponse.Id))]
+    [MapperIgnoreSource(nameof(GetPaymentResult.MerchantId))]
     public partial GetPaymentResponse ToContract(GetPaymentResult result);
 }

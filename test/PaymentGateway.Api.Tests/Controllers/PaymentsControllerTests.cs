@@ -8,10 +8,10 @@ using PaymentGateway.Api.Controllers;
 using PaymentGateway.Api.Features.Payments.GetPayment;
 using PaymentGateway.Application;
 using PaymentGateway.Application.Payments.Abstractions;
-using PaymentGateway.Domain.Payments.Entities;
+using PaymentGateway.Domain.Payments.Enums;
 using PaymentGateway.Infrastructure;
 
-namespace PaymentGateway.Api.Tests;
+namespace PaymentGateway.Api.Tests.Controllers;
 
 public class PaymentsControllerTests
 {
@@ -21,33 +21,33 @@ public class PaymentsControllerTests
     public async Task RetrievesAPaymentSuccessfully()
     {
         // Arrange
-        var payment = new Payment
-        {
-            Id = Guid.NewGuid(),
-            ExpiryYear = _random.Next(2023, 2030),
-            ExpiryMonth = _random.Next(1, 12),
-            Amount = _random.Next(1, 10000),
-            CardNumberLastFour = _random.Next(1111, 9999),
-            Currency = "GBP"
-        };
-
         var webApplicationFactory = new WebApplicationFactory<PaymentsController>()
-            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            {
-                ((ServiceCollection)services).AddApplication()
-                    .AddInfrastructure();
-            }));
+            .WithWebHostBuilder(builder => builder.ConfigureServices(s => ((ServiceCollection)s).AddApplication().AddInfrastructure()));
 
         using var scope = webApplicationFactory.Services.CreateScope();
         var paymentRepository = scope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        var currentMerchant = scope.ServiceProvider.GetRequiredService<ICurrentMerchant>();
 
-        await paymentRepository.AddAsync(payment);
+        var payment = new PaymentDto
+        (
+            PaymentReference: Guid.NewGuid(),
+            MerchantId: currentMerchant.GetMerchantId(),
+            MerchantReference: "some-reference",
+            Status: PaymentStatus.Authorized,
+            ExpiryYear: _random.Next(2023, 2030),
+            ExpiryMonth: _random.Next(1, 12),
+            Amount: _random.Next(1, 10000),
+            CardNumberLastFour: _random.Next(1111, 9999).ToString(),
+            Currency: "GBP"
+        );
+
+        await paymentRepository.AddAsync(payment, TestContext.Current.CancellationToken);
 
         HttpClient client = webApplicationFactory.CreateClient();
 
         // Act
-        var response = await client.GetAsync($"/api/Payments/{payment.Id}");
-        var paymentResponse = await response.Content.ReadFromJsonAsync<GetPaymentResponse>();
+        var response = await client.GetAsync($"/api/Payments/{payment.PaymentReference}", TestContext.Current.CancellationToken);
+        var paymentResponse = await response.Content.ReadFromJsonAsync<GetPaymentResponse>(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -62,7 +62,7 @@ public class PaymentsControllerTests
         var client = webApplicationFactory.CreateClient();
 
         // Act
-        var response = await client.GetAsync($"/api/Payments/{Guid.NewGuid()}");
+        var response = await client.GetAsync($"/api/Payments/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);

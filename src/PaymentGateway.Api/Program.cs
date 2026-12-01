@@ -1,3 +1,5 @@
+using PaymentGateway.Api.Common;
+using PaymentGateway.Api.Mapings;
 using PaymentGateway.Application;
 using PaymentGateway.Infrastructure;
 
@@ -10,8 +12,14 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure();
+
+builder.Services.AddSingleton<GetPaymentResponseMapper>();
+builder.Services.AddSingleton<PostPaymentResponseMapper>();
 
 var app = builder.Build();
 
@@ -21,6 +29,8 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+app.UseExceptionHandler();
 
 app.UseHttpsRedirection();
 
