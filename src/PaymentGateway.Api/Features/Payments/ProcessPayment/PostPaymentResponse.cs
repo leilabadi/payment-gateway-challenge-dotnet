@@ -1,4 +1,6 @@
-﻿using PaymentGateway.Domain.Payments.Enums;
+﻿using System.Text.Json.Serialization;
+
+using PaymentGateway.Domain.Payments.Enums;
 
 namespace PaymentGateway.Api.Features.Payments.ProcessPayment;
 
@@ -7,7 +9,7 @@ public record PostPaymentResponse
    Guid Id,
    Guid IdempotencyKey,
    string MerchantReference,
-   PaymentStatus Status,
+   [property: JsonConverter(typeof(JsonStringEnumConverter))] PaymentStatus Status,
    string CardNumberLastFour,
    int ExpiryMonth,
    int ExpiryYear,

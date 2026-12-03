@@ -1,4 +1,6 @@
-﻿using PaymentGateway.Domain.Payments.Enums;
+﻿using System.Text.Json.Serialization;
+
+using PaymentGateway.Domain.Payments.Enums;
 
 namespace PaymentGateway.Api.Features.Payments.GetPayment;
 
@@ -6,6 +8,7 @@ public class GetPaymentResponse
 {
     public Guid Id { get; set; }
     public string MerchantReference { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public PaymentStatus Status { get; set; }
     public string CardNumberLastFour { get; set; }
     public int ExpiryMonth { get; set; }

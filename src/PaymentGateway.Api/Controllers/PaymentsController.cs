@@ -1,5 +1,6 @@
 ﻿using MediatR;
 
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
 using PaymentGateway.Api.Features.Payments.GetPayment;
@@ -29,7 +30,7 @@ public class PaymentsController
         [ErrorType.Conflict] = StatusCodes.Status409Conflict
     };
 
-    [HttpGet("{id:guid}")]
+    [HttpGet("{id:guid}", Name = nameof(GetPaymentAsync))]
     [ProducesResponseType<GetPaymentResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
@@ -50,7 +51,7 @@ public class PaymentsController
     }
 
     [HttpPost()]
-    [ProducesResponseType<PostPaymentResponse>(StatusCodes.Status202Accepted)]
+    [ProducesResponseType<PostPaymentResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
@@ -73,7 +74,8 @@ public class PaymentsController
 
         if (response.IsSuccess)
         {
-            return new AcceptedResult(string.Empty, postPaymentResponseMapper.ToContract(response.Value!));
+            PostPaymentResponse paymentResponse = postPaymentResponseMapper.ToContract(response.Value!);
+            return CreatedAtRoute(nameof(GetPaymentAsync), new { id = paymentResponse.Id }, paymentResponse);
         }
 
         int statusCode = ErrorStatusCodes.TryGetValue(response.Error!.Type, out int mappedStatusCode)
